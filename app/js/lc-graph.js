@@ -19,12 +19,16 @@ export class Term {
         pos.addAssign(this.offset);
         this.pos.subAssign(this.pos.sub(pos).multAssign(SPEED));
     }
+    setPos(pos) {
+        pos.addAssign(this.offset);
+        this.pos.set(pos.x, pos.y);
+    }
     // Get total height of the subtree. ignores shared links
     getHeight() {
         return 1;
     }
     // Returns a list of max widths from the left and right of this Term for every height
-    // Includes itself, which will always be [0, 0]
+    // Includes itself
     setOffset(level, levels) {
         return [[0, 0]];
     }
@@ -56,10 +60,13 @@ export class AbsTerm extends Term {
     }
     step(pos) {
         super.step(pos);
-        if (this.shr)
-            this.shr.step(pos.copy());
-        if (this.body)
-            this.body.step(pos);
+        this.shr.step(pos.copy());
+        this.body.step(pos);
+    }
+    setPos(pos) {
+        super.setPos(pos);
+        this.shr.setPos(pos.copy());
+        this.body.setPos(pos);
     }
     getHeight() {
         return this.body.getHeight() + 2;
@@ -80,9 +87,12 @@ export class AbsTerm extends Term {
             const r = right[i][1] + shift;
             widths.push([0, r]);
         }
+        if (right.length < right_height)
+            widths.push([0, 0]);
         this.body.offset.set(shift, EDGE);
         this.shr.offset.set(0, (right_height) * EDGE);
-        widths.push([0, 0]);
+        widths[0][1] = shift;
+        console.log("ABS", widths);
         return widths;
     }
     drawTerm(parent, ctx, style) {
@@ -147,10 +157,13 @@ export class AppTerm extends Term {
     }
     step(pos) {
         super.step(pos);
-        if (this.func)
-            this.func.step(pos.copy());
-        if (this.arg)
-            this.arg.step(pos);
+        this.func.step(pos.copy());
+        this.arg.step(pos);
+    }
+    setPos(pos) {
+        super.setPos(pos);
+        this.func.setPos(pos.copy());
+        this.arg.setPos(pos);
     }
     getHeight() {
         return Math.max(this.func.getHeight(), this.arg.getHeight()) + 1;
@@ -188,6 +201,8 @@ export class AppTerm extends Term {
         // Set offsets of kids
         this.func.offset.set(-shift, EDGE);
         this.arg.offset.set(shift, EDGE);
+        widths[0] = [-shift, shift];
+        console.log("APP", widths);
         return widths;
     }
     drawTerm(parent, ctx, style) {
@@ -202,12 +217,12 @@ export class AppTerm extends Term {
             ctx.lineWidth = 6;
             ctx.stroke();
         }
-        this.arg?.drawTerm(this, ctx, style);
-        this.func?.drawTerm(this, ctx, style);
+        this.arg.drawTerm(this, ctx, style);
+        this.func.drawTerm(this, ctx, style);
         ctx.beginPath();
         ctx.arc(this.pos.x, this.pos.y, RADIUS, 0, Math.PI * 2);
         ctx.strokeStyle = style.borderTopColor;
-        if (this.func instanceof AbsTerm)
+        if (this.func instanceof AbsTerm || this.func instanceof NamedTerm)
             ctx.fillStyle = style.color;
         else
             ctx.fillStyle = style.backgroundColor;
@@ -228,17 +243,21 @@ export class AppTerm extends Term {
             this.func = func;
             return true;
         }
+        const arg = this.arg.reduce(pos);
+        if (arg === true)
+            return true;
+        if (arg) {
+            this.arg = arg;
+            return true;
+        }
         if ((this.func instanceof AbsTerm) && (!pos || pos.sub(this.pos).lengthSqr() < INFLUENCE)) {
             const body = this.func.body.replace(this.func.shr, this.arg);
             if (body)
                 return body;
             return this.func.body;
         }
-        const arg = this.arg.reduce(pos);
-        if (arg === true)
-            return true;
-        if (arg) {
-            this.arg = arg;
+        if ((this.func instanceof NamedTerm) && (!pos || pos.sub(this.pos).lengthSqr() < INFLUENCE)) {
+            this.func = this.func.body;
             return true;
         }
         return false;
@@ -263,11 +282,12 @@ export class VarTerm extends Term {
         return 1;
     }
     setOffset(level, levels) {
-        var weights = [];
-        var rem = (levels.get(this.shr) || 0) - level + 1;
+        var widths = [];
+        var rem = (levels.get(this.shr) || 0) - level;
         for (var i = 0; i < rem; i++)
-            weights.push([0, 0]);
-        return weights;
+            widths.push([0, 0]);
+        console.log("VAR", this.shr.label, widths);
+        return widths;
     }
     drawTerm(parent, ctx, style) {
         if (parent) {
@@ -302,6 +322,10 @@ export class ShareTerm extends Term {
     }
     getHeight() {
         return 1;
+    }
+    setOffset(level, levels) {
+        console.log("SHARE", [[0, 0]]);
+        return [[0, 0]];
     }
     drawTerm(parent, ctx, style) {
         if (parent) {
@@ -346,6 +370,81 @@ export class ShareTerm extends Term {
         return null;
     }
 }
+export class NamedTerm extends Term {
+    constructor(label, body, pos = new Vec2(2, 2)) {
+        super(pos);
+        this.label = label;
+        this.body = body;
+        this.widths = [0, 0];
+        this.height = 0;
+    }
+    step(pos) {
+        super.step(pos);
+        this.body.step(pos);
+    }
+    setPos(pos) {
+        super.setPos(pos);
+        this.body.setPos(pos);
+    }
+    getHeight() {
+        return this.body.getHeight() + 2;
+    }
+    setOffset(level, levels) {
+        const body = this.body.setOffset(level + 1, levels);
+        var lmin = Infinity;
+        var rmax = -Infinity;
+        for (var i = 0; i < body.length; i++) {
+            lmin = Math.min(lmin, body[i][0]);
+            rmax = Math.max(rmax, body[i][1]);
+        }
+        lmin -= EDGE;
+        rmax += EDGE;
+        this.widths = [lmin, rmax - lmin];
+        this.height = (body.length + 1) * EDGE;
+        var widths = [];
+        for (var i = 0; i < body.length + 2; i++) {
+            widths.push([lmin, rmax]);
+        }
+        this.body.offset.set(0, EDGE);
+        console.log("NAMED", widths);
+        return widths;
+    }
+    drawTerm(parent, ctx, style) {
+        this.body.drawTerm(parent, ctx, style);
+        ctx.beginPath();
+        ctx.roundRect(this.pos.x + this.widths[0], this.pos.y, this.widths[1], this.height, RADIUS);
+        ctx.strokeStyle = style.borderColor;
+        ctx.lineWidth = 6;
+        ctx.stroke();
+        const width = ctx.measureText(this.label).width;
+        ctx.beginPath();
+        ctx.moveTo(this.pos.x + EDGE / 2, this.pos.y);
+        ctx.lineTo(this.pos.x + EDGE + width, this.pos.y);
+        ctx.strokeStyle = style.backgroundColor;
+        ctx.lineWidth = 12;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.strokeStyle = style.borderTopColor;
+        ctx.fillStyle = style.borderTopColor;
+        ctx.lineWidth = 3;
+        ctx.strokeText(this.label, this.pos.x + EDGE * 3 / 4 + width / 2, this.pos.y + 2);
+        ctx.fillText(this.label, this.pos.x + EDGE * 3 / 4 + width / 2, this.pos.y + 2);
+    }
+    copy(shares) {
+        const body = this.body.copy(shares);
+        return new NamedTerm(this.label, body, this.pos.copy());
+    }
+    reduce(pos) {
+        const body = this.body.reduce(pos);
+        if (body === true)
+            return true;
+        if (body) {
+            this.body = body;
+            return true;
+        }
+        return false;
+    }
+}
 export class Graph {
     constructor(canvas) {
         this.timer = null;
@@ -358,10 +457,14 @@ export class Graph {
         this.drag_start = new Vec2(0, 0);
         this.drag_last = new Vec2(0, 0);
         const ctx = expect(this.canvas.getContext("2d"));
+        ctx.setTransform(this.target_zoom, 0, 0, this.target_zoom, this.target_center.x, this.target_center.y);
+        this.setStyle();
+    }
+    setStyle() {
+        const ctx = expect(this.canvas.getContext("2d"));
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.font = "40px 'TeX Gyre Adventor', sans-serif";
-        ctx.setTransform(this.target_zoom, 0, 0, this.target_zoom, this.target_center.x, this.target_center.y);
     }
     draw() {
         const styles = getComputedStyle(this.canvas);
@@ -393,6 +496,16 @@ export class Graph {
             const cy = (this.canvas.height / 2 - m.f) / m.a;
             const newCx = cx + (this.target_center.x - cx) * SPEED;
             const newCy = cy + (this.target_center.y - cy) * SPEED;
+            ctx.setTransform(newZoom, 0, 0, newZoom, this.canvas.width / 2 - newCx * newZoom, this.canvas.height / 2 - newCy * newZoom);
+        }
+    }
+    setPos() {
+        this.root?.setPos(new Vec2(0, 0));
+        if (this.tracking) {
+            const ctx = expect(this.canvas.getContext("2d"));
+            const newZoom = this.target_zoom;
+            const newCx = this.target_center.x;
+            const newCy = this.target_center.y;
             ctx.setTransform(newZoom, 0, 0, newZoom, this.canvas.width / 2 - newCx * newZoom, this.canvas.height / 2 - newCy * newZoom);
         }
     }

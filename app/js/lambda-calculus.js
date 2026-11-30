@@ -1,4 +1,4 @@
-import { Graph, AppTerm, AbsTerm, ShareTerm, VarTerm } from "./lc-graph.js";
+import { Graph, AppTerm, AbsTerm, ShareTerm, VarTerm, NamedTerm } from "./lc-graph.js";
 import { INFLUENCE } from "./lc-graph.js";
 function expect(value, msg = "unexpected null type") {
     if (value == null)
@@ -15,6 +15,7 @@ class Parser {
     constructor() {
         this.shares = new Map();
         this.shorthands = {
+            "I": "\\x. x",
             "TRUE": "\\t f.t",
             "FALSE": "\\t f.f",
             "NOT": "\\b t f.b f t",
@@ -36,7 +37,12 @@ class Parser {
             "MULT": "\\a b.a (ADD b) 0",
             "EXP": "\\a b.b (MULT a) 1",
             "DEC": "\\n.n (\\h.\\g.g (h INC)) (\\g.0) (\\i.i)",
-            "SUB": "\\a b.a DEC b"
+            "SUB": "\\a b.a DEC b",
+            "BASE": "\\n a.a 0 0 (COUNTER n) n",
+            "FCTR": "\\p.p (\\a b c d.c FALSE TRUE (\\q.q (INC a) 0 (COUNTER d) d) (\\q.q a (INC b) (c FALSE) d))",
+            "COUNTER": "\\n. n (\\p q.q FALSE p) (\\t.t)",
+            "EXTR": "\\q.q (\\a b c d p.p a b)",
+            "DIVMOD": "\\a b.EXTR (a FCTR (BASE b))"
         };
     }
     parse(text) {
@@ -72,7 +78,9 @@ class Parser {
                 if (this.shorthands[token] === undefined) {
                     throw new Error("Shorthand is not defined: " + token);
                 }
-                right = this.parse(this.shorthands[token]);
+                const term = this.parse(this.shorthands[token]);
+                if (term)
+                    right = new NamedTerm(token, term);
             }
             else if (this.isLambda(token)) {
                 this.pop(state); // Spend the lambda
@@ -152,7 +160,6 @@ function bind(ctx) {
         if (diff.lengthSqr() <= INFLUENCE) {
             const c = graph.canvasToWorld(p);
             graph.reduce(c);
-            graph.setOffset();
         }
     }
     c.addEventListener("pointerup", e => canvasStopMoving(e));
@@ -247,6 +254,32 @@ function bind(ctx) {
             autoDelay = reversed ? 1000 : 10;
         });
     }
+    const fsBtnElem = ctx.querySelector(".buttons .fullscreen");
+    if (fsBtnElem) {
+        const fsBtn = fsBtnElem;
+        fsBtn.addEventListener('click', () => {
+            const reversed = fsBtn.getAttribute('aria-pressed') === 'true';
+            fsBtn.setAttribute('aria-pressed', (!reversed).toString());
+            ctx.classList.toggle('expanded', !reversed);
+            graph.fitBounds();
+            graph.tracking = true;
+        });
+    }
+    const base_height = canvas.height;
+    new ResizeObserver(() => {
+        const cw = canvas.clientWidth;
+        const ch = canvas.clientHeight;
+        if (!cw || !ch || !canvas.width)
+            return;
+        const w = Math.round(base_height * cw / ch);
+        if (canvas.width !== w) {
+            canvas.width = w;
+            graph.tracking = true;
+            graph.fitBounds();
+            graph.setStyle();
+            graph.setPos();
+        }
+    }).observe(canvas);
     const examples = expect(ctx.querySelector(".examples"), "no examples select");
     examples.addEventListener("change", () => {
         input.value = examples.value;

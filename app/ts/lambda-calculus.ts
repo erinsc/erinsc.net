@@ -1,4 +1,4 @@
-import { Graph, Term, AppTerm, AbsTerm, ShareTerm, VarTerm } from "./lc-graph.js";
+import { Graph, Term, AppTerm, AbsTerm, ShareTerm, VarTerm, NamedTerm } from "./lc-graph.js";
 import { INFLUENCE } from "./lc-graph.js";
 
 function expect<T>(value: T | null | undefined, msg = "unexpected null type"): T {
@@ -25,6 +25,9 @@ class Parser {
     constructor() {
         this.shares = new Map<string, ShareTerm>();
         this.shorthands = {
+            "I": "\\x. x",
+            "K": "\\x y.x",
+            "S": "\\x y z.x z (y z)",
             "TRUE": "\\t f.t",
             "FALSE": "\\t f.f",
             "NOT": "\\b t f.b f t",
@@ -46,7 +49,13 @@ class Parser {
             "MULT": "\\a b.a (ADD b) 0",
             "EXP": "\\a b.b (MULT a) 1",
             "DEC": "\\n.n (\\h.\\g.g (h INC)) (\\g.0) (\\i.i)",
-            "SUB": "\\a b.a DEC b"
+            "SUB": "\\a b.a DEC b",
+
+            "DBASE": "\\n a.a 0 0 (COUNTER n) n",
+            "DSTEP": "\\p.p (\\a b c d.c FALSE TRUE (\\q.q (INC a) 0 (COUNTER d) d) (\\q.q a (INC b) (c FALSE) d))",
+            "COUNTER": "\\n. n (\\p q.q FALSE p) I",
+            "DEXTR": "\\q.q (\\a b c d p.p a b)",
+            "DIVMOD": "\\a b.DEXTR (a DSTEP (DBASE b))"
         };
     }
     parse(text: string): Term | null {
@@ -83,7 +92,9 @@ class Parser {
                 if (this.shorthands[token] === undefined) {
                     throw new Error("Shorthand is not defined: " + token);
                 }
-                right = this.parse(this.shorthands[token]);
+                const term = this.parse(this.shorthands[token]);
+                if (term)
+                    right = new NamedTerm(token, term);
 
             } else if (this.isLambda(token)) {
                 this.pop(state); // Spend the lambda
@@ -169,7 +180,6 @@ function bind(ctx: Element) {
         if (diff.lengthSqr() <= INFLUENCE) {
             const c = graph.canvasToWorld(p);
             graph.reduce(c);
-            graph.setOffset();
         }
     }
     c.addEventListener("pointerup", e => canvasStopMoving(e));
@@ -282,6 +292,36 @@ function bind(ctx: Element) {
             autoDelay = reversed ? 1000 : 10;
         })
     }
+
+    const fsBtnElem = ctx.querySelector(".buttons .fullscreen");
+    if (fsBtnElem) {
+        const fsBtn = fsBtnElem;
+        fsBtn.addEventListener('click', () => {
+            const reversed = fsBtn.getAttribute('aria-pressed') === 'true';
+            fsBtn.setAttribute('aria-pressed', (!reversed).toString());
+
+            ctx.classList.toggle('expanded', !reversed);
+            graph.fitBounds();
+            graph.tracking = true;
+        })
+    }
+
+    const base_height = canvas.height;
+    new ResizeObserver(() => {
+        const cw = canvas.clientWidth;
+        const ch = canvas.clientHeight;
+        if (!cw || !ch || !canvas.width) 
+            return;
+
+        const w = Math.round(base_height * cw / ch);
+        if (canvas.width !== w) {
+            canvas.width = w;
+            graph.tracking = true;
+            graph.fitBounds();
+            graph.setStyle();
+            graph.setPos();
+        }
+        }).observe(canvas);
 
     const examples = expect(ctx.querySelector<HTMLSelectElement>(".examples"), "no examples select");
     examples.addEventListener("change", () => {
